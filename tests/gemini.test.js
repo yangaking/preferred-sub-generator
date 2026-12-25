@@ -62,3 +62,12 @@ test("EdgeTunnel subscription excludes blocked nodes and preserves tag", async (
   assert.match(body, /104\.16\.1\.1.*Gemini网页可达/);
   assert.doesNotMatch(body, /104\.16\.1\.2/);
 });
+
+test("vvHan keeps the tested batch when the live IPs have rotated", async () => {
+  const vvhan = "104.16.1.1:443#vvHan-CT-22ms\n104.16.1.2:443#vvHan-CU-10ms\n";
+  const env = { SUB_KV: { get: async () => JSON.stringify({ at: Date.now(), results, vvhan }) } };
+  const response = await handleVvhan(env, { fetchImpl: async () => Response.json({ success: true,
+    data: { items: [{ ip: "104.16.2.3", line: "CT" }] } }) });
+  assert.equal(response.headers.get("X-Vvhan-Source"), "snapshot");
+  assert.equal(await response.text(), "104.16.1.1:443#vvHan-CT-22ms [Gemini网页可达]\n");
+});

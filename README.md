@@ -221,4 +221,4 @@ npm run validate:sources  # 检查候选源
 
 检测使用固定版本并校验 SHA-256 的 Xray，按 vvHan、国内快照、主池顺序最多检查 120 个 IP 和端口组合，4 路并发。经各节点请求 Cloudflare trace，将出口国家与 [网页版](https://support.google.com/gemini/answer/13575153?hl=en) 和 [API](https://ai.google.dev/gemini-api/docs/available-regions) 的地区交集比对。清单为静态快照，Google 调整时需更新 src/api/gemini.js。仅当匿名访问网页返回 HTTP 200 且识别到应用页面时标记 [Gemini网页可达]。不调用 Gemini API，无需 Google 密钥。此标记不验证账号权限或对话生成能力。Actions 与本机的 Anycast 路由可能不同，结果仅适用于测试时的线路和模板。
 
-首次取得出口快照前保持原订阅。启用后 /sub 和 /vvhan.txt 仅保留已定位且地区在交集内、未发现明确地区限制的节点。未通过网页检查的其余节点不加标。整轮无法定位时沿用上次结果，8 小时后停止输出，KV 检测数据读取失败时也停止输出。删除 GEMINI_CHECKS 键并移除检测凭据可停用。/best 等原始测速池保留候选，供后续复测。
+首次取得出口快照前保持原订阅。检测成功后，/vvhan.txt 使用同一轮检测的地址和结果，避免上游换批后清空列表。启用后 /sub 和 /vvhan.txt 仅保留已定位且地区在交集内、未发现明确地区限制的节点。未通过网页检查的其余节点不加标。整轮无法定位时沿用上次结果，8 小时后停止输出，KV 检测数据读取失败时也停止输出。删除 GEMINI_CHECKS 键并移除检测凭据可停用。/best 等原始测速池保留候选，供后续复测。

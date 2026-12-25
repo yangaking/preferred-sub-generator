@@ -10,17 +10,22 @@ SD SE SG SH SI SK SL SM SN SO SR SS ST SV SZ TC TD TG TH TJ TK TL TM TN TO TR TT
 UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE ZA ZM ZW`.split(/\s+/));
 export const tag = " [Gemini网页可达]";
 
-export async function readChecks(kv) {
+export async function readSnapshot(kv) {
   if (!kv) return null;
   try {
     const raw = await kv.get("GEMINI_CHECKS");
     if (raw == null) return null; // Not activated until the first successful probe.
     const data = JSON.parse(raw);
     const age = Date.now() - data.at;
-    return age >= 0 && age < 8 * 3600000 ? data.results || {} : {};
+    return age >= 0 && age < 8 * 3600000 ? data : {};
   } catch {
     return {};
   }
+}
+
+export async function readChecks(kv) {
+  const snapshot = await readSnapshot(kv);
+  return snapshot === null ? null : snapshot.results || {};
 }
 
 export function filterChecked(nodes, checks) {

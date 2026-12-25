@@ -62,7 +62,8 @@ async function main(env) {
   const read = key => readKvValue({ ...kv, key });
   const [best, verified, txt] = await Promise.all([read("BEST_IPS"), read("CN_VERIFIED"), fetchVvhan()]);
   const snapshot = JSON.parse(verified || "{}");
-  const feed = (txt || await read("VVHAN_LAST") || "").split("\n").map(line => ({ address: line.split(":")[0], port: 443 }));
+  const vvhan = txt || JSON.parse(await read("GEMINI_CHECKS") || "{}").vvhan || await read("VVHAN_LAST") || "";
+  const feed = vvhan.split("\n").map(line => ({ address: line.split(":")[0], port: 443 }));
   const candidates = [...feed, ...["all", "CT", "CU", "CM"].flatMap(k => snapshot[k] || []), ...JSON.parse(best || "[]")];
   const unique = new Map();
   for (const item of candidates) {
@@ -94,7 +95,8 @@ async function main(env) {
   }
   const rows = Object.values(results);
   if (!rows.length) throw new Error("No exit located, previous snapshot retained");
-  await writeKvValue({ ...kv, key: "GEMINI_CHECKS", value: { at: Date.now(), results } });
+  await writeKvValue({ ...kv, key: "GEMINI_CHECKS", value: { at: Date.now(), results, vvhan } });
+  console.log("vvHan feed", feed.filter(n => n.address).length, "web", feed.filter(n => results[n.address + ":443"]?.web).length);
   console.log("Candidates", nodes.length, "located", rows.length, "web", rows.filter(r => r.web).length);
 }
 

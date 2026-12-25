@@ -1,4 +1,4 @@
-import { filterChecked, readChecks, tag } from "./gemini.js";
+import { filterChecked, readSnapshot, tag } from "./gemini.js";
 import { textResponse } from "../utils/response.js";
 
 const ORIGINAL = "https://api.vvhan.com/tool/cf_ip";
@@ -54,12 +54,18 @@ export async function fetchVvhan(fetchImpl = fetch) {
 
 let pending;
 export async function handleVvhan(env, { fetchImpl = fetch } = {}) {
+  const snapshot = await readSnapshot(env.SUB_KV);
+  if (snapshot?.vvhan) return checkedOutput(snapshot.vvhan, "snapshot", snapshot.results || {});
   // Share only plain data, never a Response stream, between concurrent requests.
   pending ??= refresh(env.SUB_KV, fetchImpl).finally(() => { pending = null; });
   const { text, source } = await pending;
   if (!text) return output("vvHan temporarily unavailable\n", "unavailable", 503);
+  return checkedOutput(text, source, snapshot === null ? null : snapshot.results || {});
+}
+
+function checkedOutput(text, source, checks) {
   const nodes = text.trim().split("\n").map(line => ({ address: line.split(":")[0], line }));
-  const allowed = filterChecked(nodes, await readChecks(env.SUB_KV));
+  const allowed = filterChecked(nodes, checks);
   if (!allowed.length) return output("", "filtered", 503);
   return output(allowed.map(node => node.line + (node.gemini ? tag : "") + "\n").join(""), source);
 }

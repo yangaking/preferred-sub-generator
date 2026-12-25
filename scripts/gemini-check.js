@@ -42,7 +42,7 @@ function config(nodes, uri) {
     inbounds: nodes.map((_, i) => ({ listen: "127.0.0.1", port: 21000 + i, protocol: "socks", tag: "in" + i })),
     outbounds: nodes.map(({ address, port }, i) => ({
       tag: "out" + i, protocol: "vless",
-      settings: { vnext: [{ address, port, users: [{ id: url.username, encryption: "none" }] }] },
+      settings: { address, port, id: url.username, encryption: "none" },
       streamSettings: { network: "ws", security: "tls", tlsSettings: { serverName: q.get("sni") || host },
         wsSettings: { host, path: q.get("path") || "/" } },
     })),

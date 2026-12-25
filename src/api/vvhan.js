@@ -1,10 +1,17 @@
+import { filterChecked, readChecks, tag } from "./gemini.js";
 import { textResponse } from "../utils/response.js";
 
+const ORIGINAL = "https://api.vvhan.com/tool/cf_ip";
 const SOURCE = "https://api.4ce.cn/api/bestCFIP";
 const BACKUP_KEY = "VVHAN_LAST";
 const CARRIERS = ["CT", "CU", "CM"];
 
 function formatItems(json) {
+  if (json?.data?.v4) {
+    const items = CARRIERS.flatMap(line => Array.isArray(json.data.v4[line])
+      ? json.data.v4[line].map(item => ({ ...item, line })) : []);
+    json = { success: json.success, data: { items } };
+  }
   if (json.success !== true || !Array.isArray(json.data?.items)) throw new Error("Invalid vvHan response");
   const lines = [];
   const seen = new Set();
@@ -13,9 +20,9 @@ function formatItems(json) {
       if (item?.line !== carrier) continue;
       const ip = String(item.ip || "").trim();
       const parts = ip.split(".");
-      if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255) || seen.has(ip)) continue;
+      if (parts.length !== 4 || !parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255) || seen.has(ip)) continue;
       seen.add(ip);
-      const delay = item.latency == null || item.latency === "" ? NaN : Number(item.latency);
+      const delay = /^\d+(?:\.\d+)?$/.test(String(item.latency)) ? Number(item.latency) : NaN;
       const suffix = Number.isFinite(delay) && delay >= 0 ? `-${Math.round(delay)}ms` : "";
       lines.push(`${ip}:443#vvHan-${carrier}${suffix}`);
     }
@@ -31,32 +38,51 @@ function output(text, source, status = 200) {
   return new Response(response.body, { status, headers: response.headers });
 }
 
-export async function handleVvhan(env, { fetchImpl = fetch } = {}) {
-  try {
-    const response = await fetchImpl(SOURCE, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(10000),
-      cf: { cacheTtl: 300, cacheEverything: true },
-    });
-    if (!response.ok) throw new Error(`vvHan HTTP ${response.status}`);
-    const text = formatItems(await response.json());
-    // 只在内容变化时写入；KV 故障不影响本次有效的上游结果。
+export async function fetchVvhan(fetchImpl = fetch) {
+  for (const source of [ORIGINAL, SOURCE]) {
     try {
-      if (env.SUB_KV && await env.SUB_KV.get(BACKUP_KEY) !== text) {
-        await env.SUB_KV.put(BACKUP_KEY, text);
-      }
-    } catch (error) {
-      console.log(`vvHan backup skipped: ${error.message}`);
-    }
-    return output(text, "live");
-  } catch (error) {
-    console.log(`vvHan fetch failed: ${error.message}`);
-    let backup = null;
-    try {
-      backup = await env.SUB_KV?.get(BACKUP_KEY);
-    } catch {
-      // 上游和 KV 都不可用时返回 503，不把报错文本当作 IP 列表。
-    }
-    return backup ? output(backup, "backup") : output("vvHan temporarily unavailable\n", "unavailable", 503);
+      const response = await fetchImpl(source, {
+        headers: { Accept: "application/json" }, redirect: "error",
+        signal: AbortSignal.timeout(4000),
+        cf: { cacheTtlByStatus: { "200-299": 300, "400-599": 30 }, cacheEverything: true },
+      });
+      if (response.ok) return formatItems(await response.json());
+    } catch { /* try the alternate feed */ }
   }
+  return null;
+}
+
+let pending;
+export async function handleVvhan(env, { fetchImpl = fetch } = {}) {
+  // Share only plain data, never a Response stream, between concurrent requests.
+  pending ??= refresh(env.SUB_KV, fetchImpl).finally(() => { pending = null; });
+  const { text, source } = await pending;
+  if (!text) return output("vvHan temporarily unavailable\n", "unavailable", 503);
+  const nodes = text.trim().split("\n").map(line => ({ address: line.split(":")[0], line }));
+  const allowed = filterChecked(nodes, await readChecks(env.SUB_KV));
+  if (!allowed.length) return output("", "filtered", 503);
+  return output(allowed.map(node => node.line + (node.gemini ? tag : "") + "\n").join(""), source);
+}
+
+async function refresh(kv, fetchImpl) {
+  let backup;
+  let savedAt = 0;
+  try {
+    if (kv?.getWithMetadata) {
+      const entry = await kv.getWithMetadata(BACKUP_KEY);
+      backup = entry.value;
+      savedAt = entry.metadata?.at || 0;
+    } else {
+      backup = await kv?.get(BACKUP_KEY);
+    }
+  } catch { /* live feed can still work */ }
+  if (backup && Date.now() - savedAt < 300000) return { text: backup, source: "cache" };
+  const text = await fetchVvhan(fetchImpl);
+  if (!text) return { text: backup, source: "backup" };
+  if (kv && backup !== undefined && backup !== text) {
+    try {
+      await kv.put(BACKUP_KEY, text, { metadata: { at: Date.now() } });
+    } catch { /* KV write throttling must not break a live response */ }
+  }
+  return { text, source: "live" };
 }

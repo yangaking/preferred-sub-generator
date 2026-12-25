@@ -16,6 +16,7 @@ function createEnv(backup = last) {
 test("vvhan TXT groups and deduplicates three-carrier IPv4 and saves a backup", async () => {
   const env = createEnv("");
   const response = await handleVvhan(env, { fetchImpl: async (url, options) => {
+    if (url === "https://api.vvhan.com/tool/cf_ip") return new Response(null, { status: 530 });
     assert.equal(url, "https://api.4ce.cn/api/bestCFIP");
     assert.equal(options.headers.Accept, "application/json");
     assert.ok(options.signal instanceof AbortSignal);
@@ -63,9 +64,9 @@ for (const [reason, fetchImpl] of [
   });
 }
 
-test("vvhan still serves live results when KV is unavailable", async () => {
+test("vvhan still serves live results when backup storage is unavailable", async () => {
   const broken = async () => { throw new Error("KV unavailable"); };
-  const response = await handleVvhan({ SUB_KV: { get: broken, put: broken } }, {
+  const response = await handleVvhan({ SUB_KV: { get: key => key === "GEMINI_CHECKS" ? null : broken(), put: broken } }, {
     fetchImpl: async () => Response.json({ success: true, data: { items: [
       { ip: "104.18.33.200", line: "CT", latency: 45 },
     ] } }),

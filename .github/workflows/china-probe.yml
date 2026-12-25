@@ -15,7 +15,9 @@ concurrency:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      CHECK_GEMINI: ${{ secrets.EDGETUNNEL_VLESS && secrets.GEMINI_API_KEY && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,3 +42,22 @@ jobs:
           SUB_DEFAULT_ISP: ${{ vars.SUB_DEFAULT_ISP }}
           # 手机 cf-termux-pick 的结构化结果；仓库不存在时 404，自动跳过
           PHONE_RESULTS_URL: ${{ vars.PHONE_RESULTS_URL || format('https://raw.githubusercontent.com/{0}/cf-termux-pick/main/best-ips.json', github.repository_owner) }}
+
+      - name: Check Gemini via EdgeTunnel
+        if: github.event_name == 'workflow_dispatch' || env.CHECK_GEMINI == '1'
+        env:
+          EDGETUNNEL_VLESS: ${{ secrets.EDGETUNNEL_VLESS }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN_2 }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          curl -fsSL --retry 2 --max-time 60 https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip -o xray.zip
+          echo "70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e  xray.zip" | sha256sum -c -
+          unzip -q xray.zip xray
+          chmod +x xray
+          node scripts/gemini-check.js --smoke
+          if [[ -z "$EDGETUNNEL_VLESS" || -z "$GEMINI_API_KEY" ]]; then
+            echo "::notice::Gemini checks inactive. Configure EDGETUNNEL_VLESS and GEMINI_API_KEY."
+            exit 0
+          fi
+          node scripts/gemini-check.js

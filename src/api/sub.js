@@ -1,3 +1,4 @@
+import { filterChecked, readChecks, tag } from "./gemini.js";
 import { generateClashSubscription } from "../generator/clash.js";
 import { generateShadowrocketSubscription } from "../generator/shadowrocket.js";
 import { generateSingboxSubscription } from "../generator/singbox.js";
@@ -46,7 +47,7 @@ function getLimit(url, total) {
 }
 
 function normalizeNodes(nodes) {
-  return nodes.map((node, index) => ({ ...node, name: formatEdgeNodeName(node, index) }));
+  return nodes.map((node, index) => ({ ...node, name: formatEdgeNodeName(node, index) + (node.gemini ? tag : "") }));
 }
 
 function generateVlessSubscription(template, nodes) {
@@ -123,7 +124,7 @@ async function edgeSnapshotResponse(env, isp) {
   } catch {
     items = [];
   }
-  const nodes = dropTlsPortMismatch(items.slice(0, PROBE_MAX_NODES), EDGE_TEMPLATE);
+  const nodes = dropTlsPortMismatch(filterChecked(items, await readChecks(env.SUB_KV)).slice(0, PROBE_MAX_NODES), EDGE_TEMPLATE);
   return privateTextResponse(base64Encode(generateVlessSubscription(EDGE_TEMPLATE, nodes)), "text/plain; charset=utf-8", subscriptionHeaders("preferred-sub-edge.txt"));
 }
 
@@ -133,7 +134,7 @@ export async function handleSub(request, env) {
 
   const cache = typeof caches !== "undefined" ? caches.default : null;
   const edgeIsp = ispFromHost(url.hostname) || normalizeIsp(env.SUB_DEFAULT_ISP);
-  const cacheKey = new Request(`${url.origin}/__edge-cache/sub?isp=${edgeIsp || ""}`);
+  const cacheKey = new Request(`${url.origin}/__edge-cache/sub-v2?isp=${edgeIsp || ""}`);
   if (cache) {
     try {
       const hit = await cache.match(cacheKey);
@@ -281,10 +282,11 @@ async function buildSub(request, env, url, edgeProbe) {
   // P1-3: SUB_PREFERRED_PORTS 可覆盖端口顺序
   const portOrder = getPreferredPortOrder(env);
   // 先过滤（TLS 端口不匹配）再截断，避免坏节点占满名额后返回空
-  const colosFiltered = dropTlsPortMismatch(
+  const checks = await readChecks(env.SUB_KV);
+  const colosFiltered = filterChecked(dropTlsPortMismatch(
     filterNodesByColo(nodes, colos).nodes.map((node) => withPreferredPort(node, portOrder)),
     template,
-  );
+  ), checks);
   const limit = getLimit(url, edgeProbe ? PROBE_MAX_NODES : MAX_NODES);
   if (sampleMode) {
     // 显式 mode=sample 才随机抽样（可选玩法，不再是 edgetunnel 的默认行为）
@@ -298,7 +300,7 @@ async function buildSub(request, env, url, edgeProbe) {
   // P2-6: ?ip6=1 追加未实测 IPv6（不占 limit 名额、不进排名抽样；探测旁路不混入）
   if (!edgeProbe && url.searchParams.get("ip6") === "1") {
     const v6Nodes = await readBestIpsV6(env.SUB_KV);
-    nodes = [...nodes, ...v6Nodes.map((node) => withPreferredPort({ ...node, name: `[IPv6] ${node.name || node.address}` }, portOrder))];
+    nodes = [...nodes, ...filterChecked(v6Nodes.map((node) => withPreferredPort({ ...node, name: `[IPv6] ${node.name || node.address}` }, portOrder)), checks)];
   }
   // 多域名轮换（可选，SUB_ROTATE_HOSTS=1）：节点的 host/sni 只用该运营商国内体检没被墙的域名
   if (!edgeProbe) {

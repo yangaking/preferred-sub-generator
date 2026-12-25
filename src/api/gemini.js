@@ -8,7 +8,7 @@ LK LR LS LT LU LV LY MA MC MD ME MG MH MK ML MN MP MR MS MT MU MV MW MX MY MZ NA
 NG NI NL NO NP NR NU NZ OM PA PE PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RW SA SB SC
 SD SE SG SH SI SK SL SM SN SO SR SS ST SV SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ
 UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE ZA ZM ZW`.split(/\s+/));
-export const tag = " [Gemini✅]";
+export const tag = " [Gemini网页可达]";
 
 export async function readChecks(kv) {
   if (!kv) return null;
@@ -28,6 +28,6 @@ export function filterChecked(nodes, checks) {
   return nodes.flatMap(node => {
     const result = checks[node.address + ":" + (node.port || 443)];
     if (!regions.has(result?.country) || result.restricted) return [];
-    return [{ ...node, gemini: result.web === true && result.api === true }];
+    return [{ ...node, gemini: result.web === true }];
   });
 }

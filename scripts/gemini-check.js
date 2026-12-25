@@ -7,37 +7,28 @@ import { fetchVvhan } from "../src/api/vvhan.js";
 import { regions } from "../src/api/gemini.js";
 import { withPreferredPort } from "../src/api/node-filter.js";
 
-// Never follow redirects with credentials. curl receives the API key on stdin.
-function request(port, url, key) {
+function request(port, url) {
   return new Promise(resolve => {
     const child = spawn("curl", ["-q", "-s", "--max-time", "9", "--max-filesize", "4000000",
       "--noproxy", "", "--proxy", "socks5h://127.0.0.1:" + port, "-w", "\n%{http_code}",
-      ...(key ? ["-H", "@-"] : []), url], { env: { PATH: process.env.PATH } });
+      url], { env: { PATH: process.env.PATH } });
     let body = "";
     child.stdout.setEncoding("utf8").on("data", chunk => { body += chunk; });
-    child.stdin.on("error", () => {});
-    child.stdin.end(key ? "x-goog-api-key: " + key + "\n" : "");
     child.on("error", () => resolve(""));
     child.on("close", code => resolve(code ? "" : body));
   });
 }
 
-export async function probe(get, key) {
+export async function probe(get) {
   const trace = await get("https://www.cloudflare.com/cdn-cgi/trace");
   const country = trace.endsWith("\n200") && trace.match(/^loc=([A-Z]{2})$/m)?.[1];
   if (!country || country === "XX") return null;
   if (!regions.has(country)) return { country };
   const page = await get("https://gemini.google.com/app?hl=en");
-  const models = await get("https://generativelanguage.googleapis.com/v1beta/models", key);
-  const restricted = /not (?:yet )?(?:available|supported) in your (?:country|region)|user location is not supported|isn't currently supported in your country/i.test(page + models);
+  const restricted = /not (?:yet )?(?:available|supported) in your (?:country|region)|user location is not supported|isn't currently supported in your country/i.test(page);
   const web = !restricted && page.endsWith("\n200") && /<chat-app\b/i.test(page)
     && page.includes("BardChatUi") && !/unusual traffic|<title>Sign in|<title>[^<]*captcha/i.test(page);
-  let api = false;
-  try {
-    api = !restricted && models.endsWith("\n200") && JSON.parse(models.slice(0, -4)).models
-      .some(model => model.name.startsWith("models/gemini-") && model.supportedGenerationMethods.includes("generateContent"));
-  } catch { /* not a model list */ }
-  return { country, web, api, restricted };
+  return { country, web, restricted };
 }
 
 function config(nodes, uri) {
@@ -93,7 +84,7 @@ async function main(env) {
       while (next < nodes.length) {
         const i = next++;
         const node = nodes[i];
-        const result = await probe((url, key) => request(21000 + i, url, key), env.GEMINI_API_KEY);
+        const result = await probe(url => request(21000 + i, url));
         if (result) results[node.address + ":" + node.port] = result;
       }
     }
@@ -104,7 +95,7 @@ async function main(env) {
   const rows = Object.values(results);
   if (!rows.length) throw new Error("No exit located, previous snapshot retained");
   await writeKvValue({ ...kv, key: "GEMINI_CHECKS", value: { at: Date.now(), results } });
-  console.log("Candidates", nodes.length, "located", rows.length, "web + API", rows.filter(r => r.web && r.api).length);
+  console.log("Candidates", nodes.length, "located", rows.length, "web", rows.filter(r => r.web).length);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

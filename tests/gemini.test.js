@@ -5,7 +5,7 @@ import { filterChecked, readChecks, regions } from "../src/api/gemini.js";
 import { handleVvhan } from "../src/api/vvhan.js";
 import { handleSub } from "../src/api/sub.js";
 
-const good = { country: "JP", web: true, api: true };
+const good = { country: "JP", web: true };
 const results = { "104.16.1.1:443": good, "104.16.1.2:443": { country: "IR" } };
 const checks = JSON.stringify({ at: Date.now(), results });
 
@@ -19,14 +19,18 @@ test("only verified intersection countries, fresh results and matching ports", a
   assert.deepEqual(await readChecks({ get: async () => JSON.stringify({ at: 1, results }) }), {});
 });
 
-test("web app shell and authenticated models must both succeed to earn a tag", async () => {
-  const models = '{"models":[{"name":"models/gemini-test","supportedGenerationMethods":["generateContent"]}]}\n200';
+test("probe only checks exit and public web page, without an API key", async () => {
   const web = "<chat-app>BardChatUi</chat-app>\n200";
-  for (const [page, api, expected] of [[web, models, true], ["<title>Sign in</title>\n200", models, false],
-    [web, "{}\n200", false], [web, "\n429", false], ["", models, false]]) {
-    const replies = ["loc=JP\n\n200", page, api];
-    const result = await probe(async () => replies.shift(), "test");
-    assert.equal(result.web && result.api, expected);
+  for (const page of [web, "<title>Sign in</title>\n200", "", "unusual traffic" + web, "not available in your region" + web, web.replace("200", "429")]) {
+    const urls = [];
+    const result = await probe(async url => {
+      urls.push(url);
+      return urls.length === 1 ? "loc=JP\n\n200" : page;
+    });
+    assert.deepEqual(urls, ["https://www.cloudflare.com/cdn-cgi/trace", "https://gemini.google.com/app?hl=en"]);
+    const nodes = filterChecked([{ address: "104.16.1.1" }], { "104.16.1.1:443": result });
+    if (page.startsWith("not available")) assert.deepEqual(nodes, []);
+    else assert.equal(nodes[0].gemini, page === web);
   }
   const replies = ["loc=IR\n\n200"];
   assert.deepEqual(await probe(async () => replies.shift()), { country: "IR" });
@@ -47,7 +51,7 @@ test("vvHan v4 single refresh, raw backup and identical filtering on outage", as
   assert.equal(calls, 1);
   assert.match(data.get("VVHAN_LAST"), /104\.16\.1\.2/);
   responses.push(await handleVvhan(env, { fetchImpl: async () => { throw Error(); } }));
-  for (const res of responses) assert.equal(await res.text(), "104.16.1.1:443#vvHan-CT-15ms [Gemini✅]\n");
+  for (const res of responses) assert.equal(await res.text(), "104.16.1.1:443#vvHan-CT-15ms [Gemini网页可达]\n");
 });
 
 test("EdgeTunnel subscription excludes blocked nodes and preserves tag", async () => {
@@ -55,6 +59,6 @@ test("EdgeTunnel subscription excludes blocked nodes and preserves tag", async (
   const req = new Request("https://example.org/sub?host=example.com&uuid=00000000-0000-4000-8000-000000000000&rank=off", { headers: { "User-Agent": "edgetunnel" } });
   const res = await handleSub(req, { SUB_KV: { get: async k => data[k] ?? null } });
   const body = decodeURIComponent(Buffer.from(await res.text(), "base64").toString());
-  assert.match(body, /104\.16\.1\.1.*Gemini✅/);
+  assert.match(body, /104\.16\.1\.1.*Gemini网页可达/);
   assert.doesNotMatch(body, /104\.16\.1\.2/);
 });
